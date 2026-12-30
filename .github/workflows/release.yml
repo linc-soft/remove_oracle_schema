@@ -38,12 +38,15 @@ jobs:
           echo "tag=v$VERSION" >> "$GITHUB_OUTPUT"
           echo "本次构建版本: v$VERSION"
 
+      # 入口必须是包外的顶层脚本：PyInstaller 以 __main__ 执行入口，
+      # 直接打包 src/oracle_cleaner/app.py 会因相对导入报
+      # "attempted relative import with no known parent package"。
       - name: 打包 EXE
         run: >
           pyinstaller --onefile --windowed
           --name OracleSchemaCleaner
           --paths src
-          src/oracle_cleaner/app.py
+          tools/pyinstaller_entry.py
 
       - name: 上传构建产物（无论是否发布 Release 都可在 Actions 下载）
         uses: actions/upload-artifact@v4

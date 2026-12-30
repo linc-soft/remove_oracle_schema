@@ -20,6 +20,9 @@ class ScriptedCursor:
     def fetchall(self):
         return self._rows
 
+    def fetchone(self):
+        return self._rows[0] if self._rows else None
+
     def __enter__(self):
         return self
 
@@ -78,3 +81,23 @@ def test_list_tablespace_occupants_is_sorted_by_username():
     )
     occupants = inspector.list_tablespace_occupants(conn, "SHARED_TS")
     assert [o.username for o in occupants] == ["AA_USER", "ZZ_USER"]
+
+
+def test_list_user_tablespaces_returns_default_then_temp():
+    conn = ScriptedConn({"dba_users": [("APP_DATA", "APP_TEMP")]})
+    assert inspector.list_user_tablespaces(conn, "app_user") == ["APP_DATA", "APP_TEMP"]
+
+
+def test_list_protected_tablespaces_merges_db_defaults_and_maintained():
+    conn = ScriptedConn(
+        {
+            "database_properties": [("USERS",), ("TEMP",)],
+            "dba_tablespaces": [("SYSTEM",), ("SYSAUX",)],
+        }
+    )
+    assert inspector.list_protected_tablespaces(conn) == {
+        "USERS",
+        "TEMP",
+        "SYSTEM",
+        "SYSAUX",
+    }

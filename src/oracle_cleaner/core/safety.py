@@ -8,6 +8,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable, Mapping
+
 from .models import DropPlan, PlanAction, TablespaceOccupant
 
 
@@ -33,19 +35,49 @@ def assert_tablespace_not_in_use(occupants: list[TablespaceOccupant]) -> None:
         )
 
 
+def select_exclusive_tablespaces(
+    username: str,
+    user_tablespaces: Iterable[str],
+    protected: Iterable[str],
+    occupants_by_ts: Mapping[str, Iterable[TablespaceOccupant]],
+) -> list[str]:
+    """挑出可随用户一并删除的表空间。
+
+    条件：是用户的默认永久/临时表空间、不在受保护名单内、
+    且除该用户外没有任何占用者（段、默认表空间、配额）。
+    """
+    name = username.upper()
+    protected_names = {p.upper() for p in protected}
+    return [
+        ts.upper()
+        for ts in user_tablespaces
+        if ts.upper() not in protected_names
+        and all(o.username.upper() == name for o in occupants_by_ts[ts])
+    ]
+
+
 def build_drop_user_plan(
     target_display: str,
     username: str,
     objects_by_type: dict[str, int] | None = None,
     inbound_fk_count: int = 0,
     dependent_summary: str = "",
+    tablespaces: dict[str, list[str]] | None = None,
 ) -> DropPlan:
-    """构建 DROP USER 计划（仅构建，不执行）。"""
+    """构建 DROP USER 计划（仅构建，不执行）。
+
+    tablespaces：随用户一并删除的独占表空间，表空间名 -> 数据文件路径列表。
+    必须先 DROP USER 再 DROP TABLESPACE——用户本身就是这些表空间的占用者。
+    """
     name = username.upper()  # Oracle 未加引号的用户名一律按大写处理
+    prompt = f"此操作将删除用户 {name} 及其全部对象"
+    if tablespaces:
+        prompt += f"，以及仅属于该用户的表空间 {', '.join(tablespaces)}"
+    prompt += "，且不可恢复。"
     plan = DropPlan(
         target_display=target_display,
         expected_confirm_text=name,
-        confirm_prompt=f"此操作将删除用户 {name} 及其全部对象，且不可恢复。",
+        confirm_prompt=prompt,
     )
     detail = ""
     if objects_by_type:
@@ -56,6 +88,8 @@ def build_drop_user_plan(
             sql=f"DROP USER {name} CASCADE",
         )
     )
+    for ts, paths in (tablespaces or {}).items():
+        plan.actions.append(_drop_tablespace_action(ts, paths))
     return plan
 
 
@@ -77,14 +111,17 @@ def build_drop_tablespace_plan(
             f"此操作将删除表空间 {ts} 及其全部内容与数据文件，且不可恢复。"
         ),
     )
-    paths = "\n".join(f"    - {p}" for p in datafile_paths) or "    （无数据文件）"
-    plan.actions.append(
-        PlanAction(
-            description=f"DROP TABLESPACE {ts} INCLUDING CONTENTS AND DATAFILES\n数据文件:\n{paths}",
-            sql=f"DROP TABLESPACE {ts} INCLUDING CONTENTS AND DATAFILES",
-        )
-    )
+    plan.actions.append(_drop_tablespace_action(ts, datafile_paths))
     return plan
+
+
+def _drop_tablespace_action(tablespace: str, datafile_paths: list[str]) -> PlanAction:
+    ts = tablespace.upper()
+    paths = "\n".join(f"    - {p}" for p in datafile_paths) or "    （无数据文件）"
+    return PlanAction(
+        description=f"DROP TABLESPACE {ts} INCLUDING CONTENTS AND DATAFILES\n数据文件:\n{paths}",
+        sql=f"DROP TABLESPACE {ts} INCLUDING CONTENTS AND DATAFILES",
+    )
 
 
 def assert_confirmed(plan: DropPlan, confirm_token: str) -> None:

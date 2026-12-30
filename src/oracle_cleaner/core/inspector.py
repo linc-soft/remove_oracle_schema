@@ -99,6 +99,44 @@ def list_user_objects(conn: Connection, username: str) -> dict[str, int]:
         return {r[0]: int(r[1]) for r in cur.fetchall()}
 
 
+def list_user_tablespaces(conn: Connection, username: str) -> list[str]:
+    """用户的默认永久表空间与默认临时表空间（按此顺序），是随用户一并删除的候选。"""
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            SELECT default_tablespace, temporary_tablespace
+              FROM dba_users
+             WHERE username = :u
+            """,
+            u=username.upper(),
+        )
+        row = cur.fetchone()
+    return [str(row[0]), str(row[1])]
+
+
+def list_protected_tablespaces(conn: Connection) -> set[str]:
+    """
+    不可随用户一并删除的表空间：
+    - 数据库级默认永久/临时表空间（ORA-12919 / ORA-12906）；
+    - Oracle 维护的表空间（SYSTEM / SYSAUX / UNDO 等）。
+    """
+    rows = fetch_all(
+        conn,
+        """
+        SELECT property_value
+          FROM database_properties
+         WHERE property_name IN ('DEFAULT_PERMANENT_TABLESPACE', 'DEFAULT_TEMP_TABLESPACE')
+        """,
+    )
+    protected = {str(r[0]) for r in rows}
+    rows = fetch_all(
+        conn,
+        "SELECT tablespace_name FROM dba_tablespaces WHERE oracle_maintained = 'Y'",
+    )
+    protected.update(str(r[0]) for r in rows)
+    return protected
+
+
 def list_tablespaces_with_datafiles(conn: Connection) -> dict[str, list[DatafileInfo]]:
     """
     表空间 -> 数据文件列表（含临时文件）。

@@ -31,6 +31,7 @@ from ..core.safety import (
     assert_tablespace_not_in_use,
     build_drop_tablespace_plan,
     build_drop_user_plan,
+    select_exclusive_tablespaces,
 )
 from .plan_dialog import PlanDialog
 from .workers import Worker
@@ -83,30 +84,37 @@ class MainWindow(QMainWindow):
             ["用户名", "创建时间", "对象数", "大小(MB)", "被引用外键"]
         )
         self._ts_table = self._make_table(["表空间", "数据文件", "大小(MB)"])
-        self._tabs.addTab(self._schema_table, "用户 / Schema")
-        self._tabs.addTab(self._ts_table, "表空间 / 数据文件")
+        self._tabs.addTab(self._schema_table, "用户")
+        self._tabs.addTab(self._ts_table, "表空间")
         self._tabs.setEnabled(False)
         root.addWidget(self._tabs, 1)
 
-        # ---- 操作按钮 ----
+        # ---- 操作按钮：只显示与当前标签页对应的删除入口 ----
         action_row = QHBoxLayout()
-        self._drop_user_btn = QPushButton("删除选中 Schema…")
-        self._drop_ts_btn = QPushButton("删除选中表空间…")
+        self._drop_user_btn = QPushButton("删除选中用户")
+        self._drop_ts_btn = QPushButton("删除选中表空间")
         for btn in (self._drop_user_btn, self._drop_ts_btn):
             btn.setEnabled(False)
             action_row.addWidget(btn)
         action_row.addStretch(1)
         root.addLayout(action_row)
+        self._sync_action_buttons()
 
         self.setCentralWidget(central)
         self.setStatusBar(QStatusBar())
 
         self._connect_btn.clicked.connect(self._on_connect)
         self._disconnect_btn.clicked.connect(self._on_disconnect)
+        self._tabs.currentChanged.connect(self._sync_action_buttons)
         self._drop_user_btn.clicked.connect(self._on_drop_user)
         self._drop_ts_btn.clicked.connect(self._on_drop_ts)
 
     # ---------- 工具 ----------
+    def _sync_action_buttons(self):
+        on_user_tab = self._tabs.currentWidget() is self._schema_table
+        self._drop_user_btn.setVisible(on_user_tab)
+        self._drop_ts_btn.setVisible(not on_user_tab)
+
     @staticmethod
     def _make_table(headers: list[str]) -> QTableWidget:
         table = QTableWidget()
@@ -236,23 +244,43 @@ class MainWindow(QMainWindow):
     def _on_drop_user(self):
         row = self._schema_table.currentRow()
         if row < 0:
-            QMessageBox.information(self, "未选择", "请先在表格中选择一个 Schema。")
+            QMessageBox.information(self, "未选择", "请先在表格中选择一个用户。")
             return
         username = self._schema_table.item(row, 0).text()
-        self._worker = Worker(
-            inspector.list_user_objects, self._conn, username
-        )
+        self._worker = Worker(self._load_user_plan_data, self._conn, username)
         self._worker.succeeded.connect(
-            lambda objects: self._show_user_plan(username, objects)
+            lambda payload: self._show_user_plan(username, payload)
         )
         self._worker.failed.connect(lambda m: QMessageBox.warning(self, "失败", m))
         self._worker.start()
 
-    def _show_user_plan(self, username: str, objects: dict[str, int]):
+    @staticmethod
+    def _load_user_plan_data(conn, username: str):
+        objects = inspector.list_user_objects(conn, username)
+        user_ts = inspector.list_user_tablespaces(conn, username)
+        protected = inspector.list_protected_tablespaces(conn)
+        occupants_by_ts = {
+            ts: inspector.list_tablespace_occupants(conn, ts) for ts in user_ts
+        }
+        exclusive = select_exclusive_tablespaces(
+            username, user_ts, protected, occupants_by_ts
+        )
+        files_by_ts = inspector.list_tablespaces_with_datafiles(conn)
+        # 只保留确实存在（带数据文件）的表空间，临时表空间组名等伪名字自动排除
+        tablespaces = {
+            ts: [f.file_path for f in files_by_ts[ts]]
+            for ts in exclusive
+            if ts in files_by_ts
+        }
+        return objects, tablespaces
+
+    def _show_user_plan(self, username: str, payload):
+        objects, tablespaces = payload
         plan = build_drop_user_plan(
             target_display=self._target.display(),
             username=username,
             objects_by_type=objects,
+            tablespaces=tablespaces,
         )
         if PlanDialog(self._conn, plan, parent=self).exec() == QDialog.Accepted:
             self._refresh()

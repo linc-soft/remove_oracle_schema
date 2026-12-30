@@ -11,6 +11,7 @@ from oracle_cleaner.core.safety import (
     assert_tablespace_not_in_use,
     build_drop_tablespace_plan,
     build_drop_user_plan,
+    select_exclusive_tablespaces,
 )
 
 
@@ -62,6 +63,61 @@ def test_drop_tablespace_plan_includes_datafile_paths():
     )
     assert plan.expected_confirm_text == "APP_TS"
     assert "D:/ORADATA/app01.dbf" in plan.actions[0].description
+
+
+def test_drop_user_plan_appends_exclusive_tablespaces_after_user():
+    plan = build_drop_user_plan(
+        TARGET.display(),
+        "app_user",
+        tablespaces={
+            "APP_DATA": ["D:/ORADATA/app01.dbf"],
+            "APP_TEMP": ["D:/ORADATA/apptmp01.dbf"],
+        },
+    )
+    assert [a.sql for a in plan.actions] == [
+        "DROP USER APP_USER CASCADE",
+        "DROP TABLESPACE APP_DATA INCLUDING CONTENTS AND DATAFILES",
+        "DROP TABLESPACE APP_TEMP INCLUDING CONTENTS AND DATAFILES",
+    ]
+    assert "D:/ORADATA/app01.dbf" in plan.actions[1].description
+    assert "APP_DATA" in plan.confirm_prompt
+    assert "APP_TEMP" in plan.confirm_prompt
+    # 确认令牌仍是用户名
+    assert plan.expected_confirm_text == "APP_USER"
+
+
+def test_drop_user_plan_without_exclusive_tablespaces_only_drops_user():
+    plan = build_drop_user_plan(TARGET.display(), "app_user", tablespaces={})
+    assert [a.sql for a in plan.actions] == ["DROP USER APP_USER CASCADE"]
+
+
+def test_select_exclusive_tablespaces_keeps_only_user_owned_unprotected():
+    selected = select_exclusive_tablespaces(
+        "app_user",
+        ["APP_DATA", "SHARED_TS", "USERS"],
+        protected={"USERS", "TEMP"},
+        occupants_by_ts={
+            "APP_DATA": [TablespaceOccupant("APP_USER", segment_count=3)],
+            "SHARED_TS": [
+                TablespaceOccupant("APP_USER", is_default_ts=True),
+                TablespaceOccupant("OTHER", has_quota=True),
+            ],
+            "USERS": [TablespaceOccupant("APP_USER")],
+        },
+    )
+    assert selected == ["APP_DATA"]
+
+
+def test_select_exclusive_tablespaces_accepts_temp_tablespace_with_single_user():
+    selected = select_exclusive_tablespaces(
+        "APP_USER",
+        ["APP_TEMP"],
+        protected=set(),
+        occupants_by_ts={
+            "APP_TEMP": [TablespaceOccupant("APP_USER", is_default_temp_ts=True)]
+        },
+    )
+    assert selected == ["APP_TEMP"]
 
 
 def test_assert_confirmed_rejects_wrong_token():

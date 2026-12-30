@@ -42,24 +42,37 @@ jobs:
       # 直接打包 src/oracle_cleaner/app.py 会因相对导入报
       # "attempted relative import with no known parent package"。
       #
-      # oracledb thin 模式依赖 cryptography，但这条 import 位于 Cython 编译的
-      # thin_impl.pyd 内部，PyInstaller 静态分析看不到；不显式收集，EXE 一连接
-      # 就报 DPY-3016 "No module named 'cryptography'"。
-      # --collect-all 会连带触发 hooks-contrib 的 hook-cryptography，
-      # 收齐 hazmat 后端、_rust.pyd、_cffi_backend 及元数据。
+      # oracledb 的 Cython 扩展在 .pyd 内部 import 的模块，PyInstaller 静态分析
+      # 看不到，必须显式声明，否则打包后运行报 ModuleNotFoundError：
+      # - getpass：base_impl.pyd 初始化时 import，缺失则一启动就崩；
+      # - cryptography：thin_impl.pyd 连接时 import，缺失则一连接就报
+      #   DPY-3016 "No module named 'cryptography'"。--collect-all 会连带触发
+      #   hooks-contrib 的 hook-cryptography，收齐 hazmat 后端、_rust.pyd、
+      #   _cffi_backend 及元数据。
+      #
+      # onedir（而非 onefile）：启动无需每次解压到临时目录，冷启动快得多；
+      # 打成 zip 分发后下载体积与 onefile 相当。
       - name: 打包 EXE
         run: >
-          pyinstaller --onefile --windowed
+          pyinstaller --onedir --windowed --noconfirm
           --name OracleSchemaCleaner
           --paths src
+          --hidden-import getpass
           --collect-all cryptography
           tools/pyinstaller_entry.py
+
+      - name: 压缩为 zip
+        shell: pwsh
+        run: >
+          Compress-Archive -Path dist/OracleSchemaCleaner
+          -DestinationPath dist/OracleSchemaCleaner-v${{ steps.ver.outputs.version }}.zip
+          -CompressionLevel Optimal -Force
 
       - name: 上传构建产物（无论是否发布 Release 都可在 Actions 下载）
         uses: actions/upload-artifact@v4
         with:
           name: OracleSchemaCleaner-v${{ steps.ver.outputs.version }}
-          path: dist/OracleSchemaCleaner.exe
+          path: dist/OracleSchemaCleaner-v${{ steps.ver.outputs.version }}.zip
 
       - name: 发布 Release
         env:
@@ -72,13 +85,13 @@ jobs:
             echo "Release $TAG 已存在，跳过发布（请提升版本号后再发新版）。"
             exit 0
           fi
-          EXE="OracleSchemaCleaner-$TAG.exe"
-          mv dist/OracleSchemaCleaner.exe "dist/$EXE"
-          gh release create "$TAG" "dist/$EXE" \
+          ZIP="OracleSchemaCleaner-$TAG.zip"
+          mv "dist/OracleSchemaCleaner-v$VERSION.zip" "dist/$ZIP"
+          gh release create "$TAG" "dist/$ZIP" \
             --repo "$GITHUB_REPOSITORY" \
             --title "$TAG" \
             --notes "Oracle Schema 清理工具 v$VERSION
 
-          下载 $EXE 即可运行（绿色单文件，无需安装）。
+          下载 $ZIP 解压后运行 OracleSchemaCleaner.exe（免安装，无需 Python 环境）。
 
           **警告：高危破坏性工具**，默认 dry-run，执行删除需输入确认文本。"

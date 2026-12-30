@@ -8,13 +8,14 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## 当前状态
 
-已选定技术栈并搭建骨架：**Python 3.11+ / `oracledb`（thin 模式）/ PySide6 / pytest**，src 布局。
+已选定技术栈并搭建骨架：**Python 3.11+ / `oracledb`（thin 模式）/ tkinter（标准库 GUI）/ pytest**，src 布局。
+（v4.0 起从 PySide6 换为 tkinter：打包体积从 ~50MB 降至 ~15MB，核心层不受影响。）
 
 ### 构建/测试命令
 
 ```bash
 python -m venv .venv
-.venv/Scripts/pip install -e ".[dev]"        # 安装依赖（PySide6 下载较大）
+.venv/Scripts/pip install -e ".[dev]"        # 安装依赖
 .venv/Scripts/pytest                          # 运行测试
 .venv/Scripts/python -m oracle_cleaner        # 启动 GUI
 .venv/Scripts/python tools/bump_version.py fix|feature  # 提升版本号（提交前）
@@ -32,7 +33,7 @@ python -m venv .venv
 - `src/oracle_cleaner/core/inspector.py` — 只读数据字典查询（版本无关）
 - `src/oracle_cleaner/core/safety.py` — 删除计划构建 + 确认令牌校验
 - `src/oracle_cleaner/core/operations.py` — 计划执行（dry_run 默认 True）
-- `src/oracle_cleaner/ui/` — PySide6 界面（连接表单 / 计划确认对话框 / 后台 Worker）
+- `src/oracle_cleaner/ui/` — tkinter 界面（连接表单 / 计划确认对话框 / 后台 Worker：线程 + after 轮询回传主线程）
 
 - 远程仓库：`git@github.com:lincsoft/remove_oracle_schema.git`（分支 `main`）
 

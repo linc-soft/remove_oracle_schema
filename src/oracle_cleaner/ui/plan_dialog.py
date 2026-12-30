@@ -2,90 +2,117 @@
 
 from __future__ import annotations
 
-from PySide6.QtWidgets import (
-    QCheckBox,
-    QDialog,
-    QHBoxLayout,
-    QLabel,
-    QLineEdit,
-    QMessageBox,
-    QPlainTextEdit,
-    QPushButton,
-    QVBoxLayout,
-)
+import tkinter as tk
+from tkinter import messagebox, ttk
 
-from ..core.models import DbTarget, DropPlan
+from ..core.models import DropPlan
 from ..core.operations import execute_plan
 from .workers import Worker
 
 
-class PlanDialog(QDialog):
-    """展示一个 DropPlan；只有输入确认文本并勾选目标核对后才能执行。"""
+class PlanDialog(tk.Toplevel):
+    """展示一个 DropPlan；只有输入确认文本并勾选目标核对后才能执行。
 
-    def __init__(self, conn, plan: DropPlan, parent=None):
+    模态对话框：调用方用 wait_window() 等待关闭，读取 self.result
+    判断是否已执行删除（True 表示执行成功，需刷新列表）。
+    """
+
+    def __init__(self, parent, conn, plan: DropPlan):
         super().__init__(parent)
         self._conn = conn
         self._plan = plan
         self._worker: Worker | None = None
-        self.setWindowTitle("删除计划确认")
-        self.setMinimumWidth(640)
+        self.result = False
+        self.title("删除计划确认")
+        self.minsize(640, 420)
 
-        layout = QVBoxLayout(self)
+        frame = ttk.Frame(self, padding=10)
+        frame.pack(fill="both", expand=True)
 
-        warning = QLabel(plan.confirm_prompt)
-        warning.setWordWrap(True)
-        warning.setStyleSheet("color: #b00020; font-weight: bold;")
-        layout.addWidget(warning)
+        warning = ttk.Label(
+            frame, text=plan.confirm_prompt,
+            wraplength=600, foreground="#b00020", font=("", 10, "bold"),
+        )
+        warning.pack(fill="x")
 
-        preview = QPlainTextEdit(plan.preview())
-        preview.setReadOnly(True)
-        layout.addWidget(preview, 1)
+        # 预览文本固定只读，用灰色背景与可编辑输入区分
+        preview_box = ttk.Frame(frame)
+        preview_box.pack(fill="both", expand=True, pady=(8, 8))
+        preview = tk.Text(
+            preview_box, height=14, wrap="none", state="disabled",
+            background="#f5f5f5",
+        )
+        preview_scroll = ttk.Scrollbar(preview_box, orient="vertical", command=preview.yview)
+        preview.configure(yscrollcommand=preview_scroll.set)
+        preview_scroll.pack(side="right", fill="y")
+        preview.pack(side="left", fill="both", expand=True)
+        preview.insert("1.0", plan.preview())
+        preview.configure(state="disabled")
 
-        self._target_check = QCheckBox(f"我已核对目标实例：{plan.target_display}")
-        layout.addWidget(self._target_check)
+        self._target_check_var = tk.BooleanVar(value=False)
+        self._target_check = ttk.Checkbutton(
+            frame,
+            text=f"我已核对目标实例：{plan.target_display}",
+            variable=self._target_check_var,
+        )
+        self._target_check_var.trace_add("write", lambda *_: self._update_enabled())
+        self._target_check.pack(anchor="w", pady=(0, 6))
 
-        row = QHBoxLayout()
-        row.addWidget(QLabel(f"输入 {plan.expected_confirm_text} 以确认："))
-        self._token_edit = QLineEdit()
-        self._token_edit.setPlaceholderText(plan.expected_confirm_text)
-        row.addWidget(self._token_edit, 1)
-        layout.addLayout(row)
+        token_row = ttk.Frame(frame)
+        token_row.pack(fill="x")
+        ttk.Label(token_row, text=f"输入 {plan.expected_confirm_text} 以确认：").pack(side="left")
+        self._token_var = tk.StringVar()
+        self._token_var.trace_add("write", lambda *_: self._update_enabled())
+        self._token_edit = ttk.Entry(token_row, textvariable=self._token_var)
+        self._token_edit.pack(side="left", fill="x", expand=True, padx=(6, 0))
 
-        buttons = QHBoxLayout()
-        buttons.addStretch(1)
-        self._execute_btn = QPushButton("执行删除")
-        self._execute_btn.setEnabled(False)
-        cancel = QPushButton("取消")
-        buttons.addWidget(cancel)
-        buttons.addWidget(self._execute_btn)
-        layout.addLayout(buttons)
+        buttons = ttk.Frame(frame)
+        buttons.pack(fill="x", pady=(10, 0))
+        self._execute_btn = ttk.Button(
+            buttons, text="执行删除", command=self._on_execute, state="disabled"
+        )
+        cancel_btn = ttk.Button(buttons, text="取消", command=self._cancel)
+        # 主操作（执行删除）靠窗口最右，取消在其左侧
+        self._execute_btn.pack(side="right")
+        cancel_btn.pack(side="right", padx=(0, 6))
 
-        self._token_edit.textChanged.connect(self._update_enabled)
-        self._target_check.toggled.connect(self._update_enabled)
-        cancel.clicked.connect(self.reject)
-        self._execute_btn.clicked.connect(self._on_execute)
+        self.protocol("WM_DELETE_WINDOW", self._cancel)
+        self.bind("<Escape>", lambda _e: self._cancel())
+
+        self.transient(parent)
+        if parent.winfo_viewable():
+            # 父窗口可见时才设为模态；wait_visibility 在父窗口隐藏时会永久阻塞
+            self.wait_visibility()
+            self.grab_set()
+        self._token_edit.focus_set()
 
     def _update_enabled(self):
         token_ok = (
-            self._token_edit.text().strip().upper()
-            == self._plan.expected_confirm_text
+            self._token_var.get().strip().upper() == self._plan.expected_confirm_text
         )
-        self._execute_btn.setEnabled(token_ok and self._target_check.isChecked())
+        state = "normal" if token_ok and self._target_check_var.get() else "disabled"
+        self._execute_btn.configure(state=state)
 
     def _on_execute(self):
-        self._execute_btn.setEnabled(False)
+        self._execute_btn.configure(state="disabled")
         self._worker = Worker(
-            execute_plan, self._conn, self._plan,
-            self._token_edit.text(), False,
+            self, execute_plan, self._conn, self._plan,
+            self._token_var.get(), False,
+            on_success=self._on_success,
+            on_failure=self._on_failure,
         )
-        self._worker.succeeded.connect(self._on_success)
-        self._worker.failed.connect(self._on_failure)
         self._worker.start()
 
     def _on_success(self, results):
-        QMessageBox.information(self, "执行完成", "\n".join(results))
-        self.accept()
+        messagebox.showinfo("执行完成", "\n".join(results), parent=self)
+        self.result = True
+        self.destroy()
 
     def _on_failure(self, message: str):
-        QMessageBox.critical(self, "执行失败", message)
-        self._execute_btn.setEnabled(True)
+        messagebox.showerror("执行失败", message, parent=self)
+        self._execute_btn.configure(state="normal")
+
+    def _cancel(self):
+        if self._worker is not None:
+            return  # 删除执行中不允许取消关闭
+        self.destroy()

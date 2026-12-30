@@ -11,7 +11,7 @@ dependencies = [
     "oracledb>=2.0",
     # thin 模式连接所需（oracledb 在 Cython 扩展内部隐式 import，需显式声明）
     "cryptography>=3.2.1",
-    "PySide6>=6.6",
+    # GUI 使用标准库 tkinter，无需第三方 UI 依赖（打包体积从 ~50MB 降至 ~15MB）
 ]
 
 [project.optional-dependencies]

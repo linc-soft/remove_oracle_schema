@@ -119,17 +119,17 @@ def list_tablespaces_with_datafiles(conn: Connection) -> dict[str, list[Datafile
         result.setdefault(ts, []).append(
             DatafileInfo(str(file_path), str(ts), float(size_mb), bool(is_temp))
         )
+    # dba_temp_files 与 dba_data_files 同构，自带 tablespace_name，无需借助 v$tempfile
     rows = fetch_all(
         conn,
         """
-        SELECT t.name, ROUND(t.bytes/1048576, 1), 1
-          FROM v$tempfile t
+        SELECT t.file_name, t.tablespace_name,
+               ROUND(t.bytes/1048576, 1), 1
+          FROM dba_temp_files t
         """,
     )
-    # 临时文件的表空间名需另查
-    temp_ts = fetch_all(conn, "SELECT tablespace_name FROM dba_tablespaces WHERE contents = 'TEMPORARY'")
-    temp_names = {r[0] for r in temp_ts}
-    for name, size_mb, _ in rows:
-        ts = next((n for n in temp_names if n.upper() == str(name).upper()), str(name))
-        result.setdefault(ts, []).append(DatafileInfo(str(name), ts, float(size_mb), True))
+    for file_path, ts, size_mb, _ in rows:
+        result.setdefault(str(ts), []).append(
+            DatafileInfo(str(file_path), str(ts), float(size_mb), True)
+        )
     return result

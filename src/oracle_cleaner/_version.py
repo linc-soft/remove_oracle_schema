@@ -3,4 +3,4 @@
 提升版本号使用 tools/bump_version.py（fix = 次版本+1；feature = 主版本+1 且次版本归0）。
 """
 
-__version__ = "4.0"
+__version__ = "4.1"

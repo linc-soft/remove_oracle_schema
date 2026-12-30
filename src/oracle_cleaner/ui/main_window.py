@@ -39,6 +39,7 @@ class PlaceholderEntry(ttk.Entry):
 
     def _on_focus_in(self, _event):
         if self._empty:
+            self._empty = False
             self.delete(0, "end")
             self.configure(foreground="")
 

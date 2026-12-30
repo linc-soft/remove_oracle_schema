@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from oracledb import Connection
 
-from .models import DatafileInfo, SchemaInfo
+from .models import DatafileInfo, SchemaInfo, TablespaceOccupant
 
 
 def fetch_one(conn: Connection, sql: str):
@@ -133,3 +133,66 @@ def list_tablespaces_with_datafiles(conn: Connection) -> dict[str, list[Datafile
             DatafileInfo(str(file_path), str(ts), float(size_mb), True)
         )
     return result
+
+
+def list_tablespace_occupants(
+    conn: Connection, tablespace: str
+) -> list[TablespaceOccupant]:
+    """
+    找出仍在使用某个表空间的 Schema 及占用方式。
+
+    占用判定（任一即占用）：
+    - 在该表空间拥有段（存有对象/数据）；
+    - 默认永久表空间或默认临时表空间指向它；
+    - 拥有该表空间的配额（尚未写入也算）。
+
+    Oracle 只拦截数据库级默认表空间（ORA-12919/12906），
+    用户级占用在 INCLUDING CONTENTS 下会被静默清空，必须由工具自查。
+    """
+    ts = tablespace.upper()
+    occupants: dict[str, TablespaceOccupant] = {}
+
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            SELECT owner, COUNT(*), ROUND(SUM(bytes)/1048576, 1)
+              FROM dba_segments
+             WHERE tablespace_name = :ts
+             GROUP BY owner
+            """,
+            ts=ts,
+        )
+        for owner, cnt, mb in cur.fetchall():
+            occupants[str(owner)] = TablespaceOccupant(
+                username=str(owner), segment_count=int(cnt), size_mb=float(mb)
+            )
+
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            SELECT username,
+                   CASE WHEN default_tablespace = :ts THEN 1 ELSE 0 END,
+                   CASE WHEN temporary_tablespace = :ts THEN 1 ELSE 0 END
+              FROM dba_users
+             WHERE default_tablespace = :ts OR temporary_tablespace = :ts
+            """,
+            ts=ts,
+        )
+        for username, is_default, is_default_temp in cur.fetchall():
+            occ = occupants.setdefault(
+                str(username), TablespaceOccupant(username=str(username))
+            )
+            occ.is_default_ts = bool(is_default)
+            occ.is_default_temp_ts = bool(is_default_temp)
+
+    with conn.cursor() as cur:
+        cur.execute(
+            "SELECT username FROM dba_ts_quotas WHERE tablespace_name = :ts",
+            ts=ts,
+        )
+        for (username,) in cur.fetchall():
+            occupants.setdefault(
+                str(username), TablespaceOccupant(username=str(username))
+            ).has_quota = True
+
+    return sorted(occupants.values(), key=lambda o: o.username)

@@ -26,7 +26,12 @@ from PySide6.QtWidgets import (
 
 from ..core import inspector
 from ..core.models import DbTarget
-from ..core.safety import build_drop_tablespace_plan, build_drop_user_plan
+from ..core.safety import (
+    OccupiedTablespaceError,
+    assert_tablespace_not_in_use,
+    build_drop_tablespace_plan,
+    build_drop_user_plan,
+)
 from .plan_dialog import PlanDialog
 from .workers import Worker
 
@@ -258,12 +263,31 @@ class MainWindow(QMainWindow):
             QMessageBox.information(self, "未选择", "请先在表格中选择一个表空间。")
             return
         ts_name = self._ts_table.item(row, 0).text()
-        files = inspector.list_tablespaces_with_datafiles(self._conn)
-        paths = [f.file_path for f in files.get(ts_name, [])]
+        self._worker = Worker(self._load_ts_plan_data, self._conn, ts_name)
+        self._worker.succeeded.connect(
+            lambda payload: self._show_ts_plan(ts_name, payload)
+        )
+        self._worker.failed.connect(lambda m: QMessageBox.warning(self, "失败", m))
+        self._worker.start()
+
+    @staticmethod
+    def _load_ts_plan_data(conn, ts_name: str):
+        occupants = inspector.list_tablespace_occupants(conn, ts_name)
+        files = inspector.list_tablespaces_with_datafiles(conn).get(ts_name, [])
+        return occupants, files
+
+    def _show_ts_plan(self, ts_name: str, payload):
+        occupants, files = payload
+        # 安全要求：表空间仍有 Schema 占用时必须阻断，不生成删除计划
+        try:
+            assert_tablespace_not_in_use(occupants)
+        except OccupiedTablespaceError as exc:
+            QMessageBox.critical(self, "已阻止删除", str(exc))
+            return
         plan = build_drop_tablespace_plan(
             target_display=self._target.display(),
             tablespace=ts_name,
-            datafile_paths=paths,
+            datafile_paths=[f.file_path for f in files],
         )
         if PlanDialog(self._conn, plan, parent=self).exec() == QDialog.Accepted:
             self._refresh()

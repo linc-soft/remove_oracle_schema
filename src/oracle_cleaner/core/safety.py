@@ -8,11 +8,29 @@
 
 from __future__ import annotations
 
-from .models import DropPlan, PlanAction
+from .models import DropPlan, PlanAction, TablespaceOccupant
 
 
 class ConfirmationError(Exception):
     """确认令牌不匹配或计划为空。"""
+
+
+class OccupiedTablespaceError(Exception):
+    """表空间仍有 Schema 占用，拒绝删除。"""
+
+
+def assert_tablespace_not_in_use(occupants: list[TablespaceOccupant]) -> None:
+    """删除表空间前的占用校验：任何 Schema 仍在使用即拒绝。
+
+    Oracle 不拦截用户级占用（默认表空间、配额、跨表空间引用），
+    INCLUDING CONTENTS 会静默清空占用者的全部数据，
+    因此宁可保守：只要查出占用就阻断，并列出占用清单。
+    """
+    if occupants:
+        detail = "\n".join(f"  - {o.summary()}" for o in occupants)
+        raise OccupiedTablespaceError(
+            "以下 Schema 仍在使用该表空间，已阻止删除：\n" + detail
+        )
 
 
 def build_drop_user_plan(

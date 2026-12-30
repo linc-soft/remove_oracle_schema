@@ -2,11 +2,13 @@
 
 import pytest
 
-from oracle_cleaner.core.models import DbTarget, PlanAction
+from oracle_cleaner.core.models import DbTarget, PlanAction, TablespaceOccupant
 from oracle_cleaner.core.operations import execute_plan
 from oracle_cleaner.core.safety import (
     ConfirmationError,
+    OccupiedTablespaceError,
     assert_confirmed,
+    assert_tablespace_not_in_use,
     build_drop_tablespace_plan,
     build_drop_user_plan,
 )
@@ -107,3 +109,33 @@ def test_execute_plan_executes_and_commits():
     assert conn.executed == ["DROP USER APP_USER CASCADE"]
     assert conn.committed
     assert results[0].startswith("[OK]")
+
+
+def test_tablespace_blocked_when_schema_still_uses_it():
+    occupants = [
+        TablespaceOccupant(
+            "APP_USER", segment_count=12, size_mb=512, is_default_ts=True
+        )
+    ]
+    with pytest.raises(OccupiedTablespaceError) as exc:
+        assert_tablespace_not_in_use(occupants)
+    assert "APP_USER" in str(exc.value)
+
+
+def test_tablespace_allowed_when_no_occupants():
+    assert_tablespace_not_in_use([])  # 无占用时不抛异常
+
+
+def test_blocked_message_lists_every_occupant_and_reason():
+    occupants = [
+        TablespaceOccupant("APP_USER", segment_count=3, size_mb=1.5),
+        TablespaceOccupant("QUOTA_ONLY", has_quota=True),
+        TablespaceOccupant("TEMP_USER", is_default_temp_ts=True),
+    ]
+    with pytest.raises(OccupiedTablespaceError) as exc:
+        assert_tablespace_not_in_use(occupants)
+    message = str(exc.value)
+    for name in ("APP_USER", "QUOTA_ONLY", "TEMP_USER"):
+        assert name in message
+    assert "默认临时表空间" in message
+    assert "拥有配额" in message

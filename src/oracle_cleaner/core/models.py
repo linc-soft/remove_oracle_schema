@@ -47,6 +47,31 @@ class DatafileInfo:
 
 
 @dataclass
+class TablespaceOccupant:
+    """仍占用某个表空间的 Schema 及占用方式。"""
+
+    username: str
+    segment_count: int = 0
+    size_mb: float = 0.0
+    is_default_ts: bool = False  # 默认永久表空间指向它
+    is_default_temp_ts: bool = False  # 默认临时表空间指向它
+    has_quota: bool = False  # 拥有配额（尚未写入也算）
+
+    def summary(self) -> str:
+        """一行式占用描述，用于阻断提示。"""
+        parts = []
+        if self.segment_count:
+            parts.append(f"存储 {self.segment_count} 个对象约 {self.size_mb:g} MB")
+        if self.is_default_ts:
+            parts.append("默认永久表空间")
+        if self.is_default_temp_ts:
+            parts.append("默认临时表空间")
+        if self.has_quota:
+            parts.append("拥有配额")
+        return f"{self.username}（{'；'.join(parts) or '未知占用方式'}）"
+
+
+@dataclass
 class PlanAction:
     """删除计划中的一个原子动作。"""
 

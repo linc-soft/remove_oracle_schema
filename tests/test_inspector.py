@@ -88,11 +88,11 @@ def test_list_user_tablespaces_returns_default_then_temp():
     assert inspector.list_user_tablespaces(conn, "app_user") == ["APP_DATA", "APP_TEMP"]
 
 
-def test_list_protected_tablespaces_merges_db_defaults_and_maintained():
+def test_list_protected_tablespaces_merges_db_defaults_system_and_undo():
     conn = ScriptedConn(
         {
             "database_properties": [("USERS",), ("TEMP",)],
-            "dba_tablespaces": [("SYSTEM",), ("SYSAUX",)],
+            "dba_tablespaces": [("UNDOTBS1",)],
         }
     )
     assert inspector.list_protected_tablespaces(conn) == {
@@ -100,4 +100,5 @@ def test_list_protected_tablespaces_merges_db_defaults_and_maintained():
         "TEMP",
         "SYSTEM",
         "SYSAUX",
+        "UNDOTBS1",
     }

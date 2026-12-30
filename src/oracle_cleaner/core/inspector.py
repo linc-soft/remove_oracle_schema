@@ -118,7 +118,10 @@ def list_protected_tablespaces(conn: Connection) -> set[str]:
     """
     不可随用户一并删除的表空间：
     - 数据库级默认永久/临时表空间（ORA-12919 / ORA-12906）；
-    - Oracle 维护的表空间（SYSTEM / SYSAUX / UNDO 等）。
+    - Oracle 维护的表空间：SYSTEM / SYSAUX（名称固定）及全部 UNDO 表空间。
+
+    dba_tablespaces 在任何版本都没有 ORACLE_MAINTAINED 列（ORA-00904），
+    只能按固定名称 + contents = 'UNDO' 识别。
     """
     rows = fetch_all(
         conn,
@@ -128,10 +131,11 @@ def list_protected_tablespaces(conn: Connection) -> set[str]:
          WHERE property_name IN ('DEFAULT_PERMANENT_TABLESPACE', 'DEFAULT_TEMP_TABLESPACE')
         """,
     )
-    protected = {str(r[0]) for r in rows}
+    protected = {"SYSTEM", "SYSAUX"}
+    protected.update(str(r[0]) for r in rows)
     rows = fetch_all(
         conn,
-        "SELECT tablespace_name FROM dba_tablespaces WHERE oracle_maintained = 'Y'",
+        "SELECT tablespace_name FROM dba_tablespaces WHERE contents = 'UNDO'",
     )
     protected.update(str(r[0]) for r in rows)
     return protected

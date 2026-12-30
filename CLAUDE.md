@@ -8,7 +8,31 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## 当前状态
 
-仓库为全新项目（greenfield）：尚无任何源代码、构建脚本或测试。技术栈与构建工具尚未选定。首次添加代码时，应将实际的构建/测试命令补充到本文件。
+已选定技术栈并搭建骨架：**Python 3.11+ / `oracledb`（thin 模式）/ PySide6 / pytest**，src 布局。
+
+### 构建/测试命令
+
+```bash
+python -m venv .venv
+.venv/Scripts/pip install -e ".[dev]"        # 安装依赖（PySide6 下载较大）
+.venv/Scripts/pytest                          # 运行测试
+.venv/Scripts/python -m oracle_cleaner        # 启动 GUI
+.venv/Scripts/python tools/bump_version.py fix|feature  # 提升版本号（提交前）
+```
+
+### 版本与发布
+
+版本号唯一来源 `src/oracle_cleaner/_version.py`；推送到 main 触发 GitHub Actions
+（`.github/workflows/release.yml`）测试 + PyInstaller 打包并发布 Release `v{版本号}`。
+规则：BUG 修复次版本 +1；新功能主版本 +1、次版本归 0。该版本 Release 已存在时只构建不发布。
+
+### 代码结构
+
+- `src/oracle_cleaner/core/models.py` — 数据模型（DbTarget / DropPlan 等）
+- `src/oracle_cleaner/core/inspector.py` — 只读数据字典查询（版本无关）
+- `src/oracle_cleaner/core/safety.py` — 删除计划构建 + 确认令牌校验
+- `src/oracle_cleaner/core/operations.py` — 计划执行（dry_run 默认 True）
+- `src/oracle_cleaner/ui/` — PySide6 界面（连接表单 / 计划确认对话框 / 后台 Worker）
 
 - 远程仓库：`git@github.com:lincsoft/remove_oracle_schema.git`（分支 `main`）
 

@@ -1,0 +1,27 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "oracle-cleaner"
+description = "Oracle 用户/Schema/数据文件清理工具（高危破坏性操作，默认 dry-run）"
+requires-python = ">=3.11"
+dynamic = ["version"]
+dependencies = [
+    "oracledb>=2.0",
+    "PySide6>=6.6",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0",
+]
+
+[project.scripts]
+oracle-cleaner = "oracle_cleaner.app:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.dynamic]
+version = { attr = "oracle_cleaner._version.__version__" }

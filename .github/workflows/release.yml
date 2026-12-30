@@ -1,0 +1,74 @@
+name: Release
+
+# 推送到 main 即触发：跑测试 -> PyInstaller 打包 exe -> 生成 Release。
+# 版本号取自 src/oracle_cleaner/_version.py（唯一来源）。
+# 若该版本的 tag/Release 已存在，则只构建、不重复发布——
+# 因此每次想要产出新 Release，必须先提升版本号（tools/bump_version.py）。
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: 安装依赖
+        run: pip install -e ".[dev]" pyinstaller
+
+      - name: 运行测试
+        run: pytest
+
+      - name: 读取版本号
+        id: ver
+        shell: bash
+        run: |
+          VERSION=$(python -c "from oracle_cleaner._version import __version__; print(__version__)")
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "tag=v$VERSION" >> "$GITHUB_OUTPUT"
+          echo "本次构建版本: v$VERSION"
+
+      - name: 打包 EXE
+        run: >
+          pyinstaller --onefile --windowed
+          --name OracleSchemaCleaner
+          --paths src
+          src/oracle_cleaner/app.py
+
+      - name: 上传构建产物（无论是否发布 Release 都可在 Actions 下载）
+        uses: actions/upload-artifact@v4
+        with:
+          name: OracleSchemaCleaner-v${{ steps.ver.outputs.version }}
+          path: dist/OracleSchemaCleaner.exe
+
+      - name: 发布 Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.ver.outputs.tag }}
+          VERSION: ${{ steps.ver.outputs.version }}
+        shell: bash
+        run: |
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            echo "Release $TAG 已存在，跳过发布（请提升版本号后再发新版）。"
+            exit 0
+          fi
+          EXE="OracleSchemaCleaner-$TAG.exe"
+          mv dist/OracleSchemaCleaner.exe "dist/$EXE"
+          gh release create "$TAG" "dist/$EXE" \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "$TAG" \
+            --notes "Oracle Schema 清理工具 v$VERSION
+
+          下载 $EXE 即可运行（绿色单文件，无需安装）。
+
+          **警告：高危破坏性工具**，默认 dry-run，执行删除需输入确认文本。"

@@ -41,11 +41,18 @@ jobs:
       # 入口必须是包外的顶层脚本：PyInstaller 以 __main__ 执行入口，
       # 直接打包 src/oracle_cleaner/app.py 会因相对导入报
       # "attempted relative import with no known parent package"。
+      #
+      # oracledb thin 模式依赖 cryptography，但这条 import 位于 Cython 编译的
+      # thin_impl.pyd 内部，PyInstaller 静态分析看不到；不显式收集，EXE 一连接
+      # 就报 DPY-3016 "No module named 'cryptography'"。
+      # --collect-all 会连带触发 hooks-contrib 的 hook-cryptography，
+      # 收齐 hazmat 后端、_rust.pyd、_cffi_backend 及元数据。
       - name: 打包 EXE
         run: >
           pyinstaller --onefile --windowed
           --name OracleSchemaCleaner
           --paths src
+          --collect-all cryptography
           tools/pyinstaller_entry.py
 
       - name: 上传构建产物（无论是否发布 Release 都可在 Actions 下载）

@@ -204,7 +204,7 @@ class MainWindow(QMainWindow):
             for c, value in enumerate(
                 (s.username, s.created, s.object_count, s.size_mb, s.inbound_fk_count)
             ):
-                self._schema_table.setItem(r, c, QTableWidgetItem(str(value)))
+                self._set_cell(self._schema_table, r, c, str(value))
 
     def _fill_ts_table(self, tablespaces):
         rows = []
@@ -214,7 +214,17 @@ class MainWindow(QMainWindow):
         self._ts_table.setRowCount(len(rows))
         for r, row_values in enumerate(rows):
             for c, value in enumerate(row_values):
-                self._ts_table.setItem(r, c, QTableWidgetItem(str(value)))
+                self._set_cell(self._ts_table, r, c, str(value))
+
+    @staticmethod
+    def _set_cell(table: QTableWidget, row: int, column: int, text: str):
+        item = QTableWidgetItem(text)
+        item.setToolTip(text)
+        table.setItem(row, column, item)
+        table.resizeColumnToContents(column)
+        # 超长路径按上限截断，完整内容通过悬停提示查看
+        if table.columnWidth(column) > 480:
+            table.setColumnWidth(column, 480)
 
     # ---------- 删除入口 ----------
     def _on_drop_user(self):

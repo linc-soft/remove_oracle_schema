@@ -6,6 +6,7 @@ import oracledb
 
 from PySide6.QtWidgets import (
     QCheckBox,
+    QDialog,
     QFormLayout,
     QGroupBox,
     QHBoxLayout,
@@ -248,7 +249,8 @@ class MainWindow(QMainWindow):
             username=username,
             objects_by_type=objects,
         )
-        PlanDialog(self._conn, plan, parent=self).exec()
+        if PlanDialog(self._conn, plan, parent=self).exec() == QDialog.Accepted:
+            self._refresh()
 
     def _on_drop_ts(self):
         row = self._ts_table.currentRow()
@@ -263,4 +265,5 @@ class MainWindow(QMainWindow):
             tablespace=ts_name,
             datafile_paths=paths,
         )
-        PlanDialog(self._conn, plan, parent=self).exec()
+        if PlanDialog(self._conn, plan, parent=self).exec() == QDialog.Accepted:
+            self._refresh()
